@@ -12,18 +12,18 @@ GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 client = genai.Client(api_key=GEMINI_API_KEY)
 
 SEARCH_QUERIES = [
-    "football stadium match",
-    "soccer player celebration",
-    "football goal kick",
-    "soccer ball pitch",
-    "football manager coach",
+    "association football pitch stadium",
+    "football match action",
+    "soccer ball on grass",
+    "football stadium crowd",
+    "soccer training pitch",
 ]
 
 TOPICS = [
-    "Chempionlar ligasi yoki APL tarixidagi qiziqarli va aniq fakt yoki statistika",
-    "Top futbolchilar (Salah, Haaland, Mbappe, Bellingham, Messi, Ronaldo, Van Dijk) haqida qisqa aniq fakt",
-    "Futbol muxlislari uchun yengil, kulgili va aniq hazil yoki kinoyali qisqa post",
-    "Klublar va murabbiylar taktikasi yoki futbol qoidalari haqida qisqa tahlil",
+    "Futbol taktikasi yoki o'yin uslubi haqida qisqa va aniq tushuntirish (hozirgi murabbiylarning qaysi jamoada ishlayotganini yozma)",
+    "Futbol tarixi yoki qoidalari haqida qisqa va aniq fakt",
+    "Top futbolchilar (Salah, Haaland, Mbappe, Bellingham, Messi, Ronaldo, Van Dijk) faoliyatidagi umumiy tan olingan fakt",
+    "Futbol muxlislari uchun yengil, kulgili va aniq hazil",
 ]
 
 
@@ -36,9 +36,9 @@ Mavzu: {topic}.
 
 Qat'iy qoidalar:
 - Faqat o'zbek lotin alifbosida yoz.
-- Hech qanday o'yin hisobi, gol muallifi yoki "bugun/kecha o'tgan o'yin" haqida o'ylab yozma.
-- Faqat ishonchli umumiy futbol faktlari, statistika, tahlil yoki yengil hazil yoz.
-- Qisqa va o'qishli bo'lsin (3-5 qator).
+- Hech qanday o'yin hisobi, gol muallifi yoki "bugun/kecha/hozir qaysi klubda ishlayapti" kabi vaqtga bog'liq taxmin yozma.
+- Faqat ishonchli umumiy futbol faktlari, taktik tushunchalar yoki yengil hazil yoz.
+- Qisqa va o'qishli bo'lsin (3-4 qator).
 - Oxirgi qatorda albatta @FootBallRasmiy_Uz bo'lsin.
 - Kirish yoki izoh qo'shma, faqat tayyor post matnini ber.
 """
@@ -56,13 +56,13 @@ def fetch_football_image_file() -> str | None:
         "action": "query",
         "format": "json",
         "generator": "search",
-        "gsrnamespace": "6",  # File namespace
+        "gsrnamespace": "6",
         "gsrsearch": f"{query} filetype:bitmap",
-        "gsrlimit": "10",
+        "gsrlimit": "15",
         "prop": "imageinfo",
-        "iiprop": "url|mime",
+        "iiprop": "url|mime|size",
     }
-    headers = {"User-Agent": "FootBallRasmiyUzBot/1.0"}
+    headers = {"User-Agent": "FootBallRasmiyUzBot/1.0 (contact: example@example.com)"}
 
     try:
         resp = requests.get(url, params=params, headers=headers, timeout=20)
@@ -77,55 +77,49 @@ def fetch_football_image_file() -> str | None:
             info = infos[0]
             img_url = info.get("url", "")
             mime = info.get("mime", "")
-            if mime in ("image/jpeg", "image/png") and img_url.startswith("http"):
+            size = info.get("size", 0)
+            if mime in ("image/jpeg", "image/png") and 15_000 < size < 6_000_000 and img_url.startswith("http"):
                 candidates.append(img_url)
 
         random.shuffle(candidates)
         for img_url in candidates:
             img_resp = requests.get(img_url, headers=headers, timeout=25)
-            if img_resp.status_code == 200 and len(img_resp.content) > 10_000:
+            if img_resp.status_code == 200 and len(img_resp.content) > 15_000:
                 ext = ".png" if "png" in img_url.lower() else ".jpg"
                 tmp = tempfile.NamedTemporaryFile(delete=False, suffix=ext)
                 tmp.write(img_resp.content)
                 tmp.close()
                 return tmp.name
     except Exception as e:
-        print(f"Rasm olishda ogohlantirish: {e}")
+        print(f"Rasm olishda xato: {e}")
 
     return None
 
 
-def send_post_to_telegram(text: str, image_path: str | None):
-    if image_path and os.path.exists(image_path):
-        url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendPhoto"
-        try:
-            with open(image_path, "rb") as f:
-                r = requests.post(
-                    url,
-                    data={"chat_id": CHANNEL_ID, "caption": text, "parse_mode": "HTML"},
-                    files={"photo": f},
-                    timeout=30,
-                )
-                r.raise_for_status()
-            print(f"[{datetime.now()}] Rasm bilan post yuborildi!")
-            return
-        finally:
-            try:
-                os.remove(image_path)
-            except OSError:
-                pass
+def send_photo_only(text: str, image_path: str | None):
+    if not image_path or not os.path.exists(image_path):
+        print(f"[{datetime.now()}] Rasm topilmadi — sendMessage yuborilmaydi, post o'tkazib yuborildi.")
+        return
 
-    url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
-    r = requests.post(
-        url,
-        json={"chat_id": CHANNEL_ID, "text": text, "parse_mode": "HTML"},
-        timeout=20,
-    )
-    r.raise_for_status()
-    print(f"[{datetime.now()}] Matnli post yuborildi (rasm topilmadi)!")
+    url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendPhoto"
+    try:
+        with open(image_path, "rb") as f:
+            r = requests.post(
+                url,
+                data={"chat_id": CHANNEL_ID, "caption": text, "parse_mode": "HTML"},
+                files={"photo": f},
+                timeout=30,
+            )
+            r.raise_for_status()
+        print(f"[{datetime.now()}] Rasm bilan post yuborildi!")
+    finally:
+        try:
+            os.remove(image_path)
+        except OSError:
+            pass
 
 
 if __name__ == "__main__":
     post_text = generate_football_post()
     img_path = fetch_football_image_file()
-    send_post_to_telegram(post_text, img_path)
+    send_photo_only(post_text, img_path)
