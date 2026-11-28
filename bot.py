@@ -1,15 +1,22 @@
 import os
 import random
 import tempfile
+import time
 import requests
 from datetime import datetime
 from google import genai
+from google.genai import errors
 
 BOT_TOKEN = os.getenv("BOT_TOKEN", "")
 CHANNEL_ID = os.getenv("CHANNEL_ID", "@FootBallRasmiy_Uz")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 
 client = genai.Client(api_key=GEMINI_API_KEY)
+
+MODELS = [
+    "gemini-3.8-flash",
+    "gemini-2.5-flash",
+]
 
 SEARCH_QUERIES = [
     "association football stadium",
@@ -42,11 +49,22 @@ Qat'iy qoidalar:
 - Oxirgi qatorda albatta @FootBallRasmiy_Uz bo'lsin.
 - Kirish yoki izoh qo'shma, faqat tayyor post matnini ber.
 """
-    response = client.models.generate_content(
-        model="gemini-3.8-flash",
-        contents=prompt,
-    )
-    return response.text.strip()[:1024]
+    last_err = None
+    for model_name in MODELS:
+        for attempt in range(3):
+            try:
+                response = client.models.generate_content(
+                    model=model_name,
+                    contents=prompt,
+                )
+                if response and response.text:
+                    return response.text.strip()[:1024]
+            except errors.APIError as e:
+                last_err = e
+                print(f"[{model_name}] urinish {attempt + 1} xatosi: {e}")
+                time.sleep(2 * (attempt + 1))
+
+    raise RuntimeError(f"Barcha modellarda xato yuz berdi: {last_err}")
 
 
 def try_wikimedia_image() -> str | None:
