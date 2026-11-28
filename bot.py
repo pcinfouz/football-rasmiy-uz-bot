@@ -12,18 +12,17 @@ GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 client = genai.Client(api_key=GEMINI_API_KEY)
 
 SEARCH_QUERIES = [
-    "association football pitch stadium",
-    "football match action",
-    "soccer ball on grass",
-    "football stadium crowd",
-    "soccer training pitch",
+    "association football stadium",
+    "soccer match pitch",
+    "football ball grass",
+    "soccer player training",
 ]
 
 TOPICS = [
-    "Futbol taktikasi yoki o'yin uslubi haqida qisqa va aniq tushuntirish (hozirgi murabbiylarning qaysi jamoada ishlayotganini yozma)",
-    "Futbol tarixi yoki qoidalari haqida qisqa va aniq fakt",
-    "Top futbolchilar (Salah, Haaland, Mbappe, Bellingham, Messi, Ronaldo, Van Dijk) faoliyatidagi umumiy tan olingan fakt",
-    "Futbol muxlislari uchun yengil, kulgili va aniq hazil",
+    "Futbol qoidalari yoki tarixidagi qiziqarli va aniq fakt",
+    "Top futbolchilar (Salah, Haaland, Mbappe, Bellingham, Messi, Ronaldo, Van Dijk) haqida umumiy tan olingan fakt",
+    "Futbol muxlislari uchun yengil, kulgili va qisqa hazil",
+    "Hujum, himoya yoki yarim himoya chizig'i haqida qisqa tahlil",
 ]
 
 
@@ -36,9 +35,10 @@ Mavzu: {topic}.
 
 Qat'iy qoidalar:
 - Faqat o'zbek lotin alifbosida yoz.
-- Hech qanday o'yin hisobi, gol muallifi yoki "bugun/kecha/hozir qaysi klubda ishlayapti" kabi vaqtga bog'liq taxmin yozma.
-- Faqat ishonchli umumiy futbol faktlari, taktik tushunchalar yoki yengil hazil yoz.
-- Qisqa va o'qishli bo'lsin (3-4 qator).
+- Hech qanday o'yin hisobi, gol muallifi, transfer yoki kim qayerda ishlayotgani/ketgani/qolgani haqida yozma.
+- "Bugun", "kecha", "hozir" kabi vaqtga bog'liq taxminlar ishlatma.
+- Faqat umumiy, aniq futbol faktlari yoki yengil hazil yoz.
+- Qisqa bo'lsin (3-4 qator).
 - Oxirgi qatorda albatta @FootBallRasmiy_Uz bo'lsin.
 - Kirish yoki izoh qo'shma, faqat tayyor post matnini ber.
 """
@@ -49,7 +49,7 @@ Qat'iy qoidalar:
     return response.text.strip()[:1024]
 
 
-def fetch_football_image_file() -> str | None:
+def try_wikimedia_image() -> str | None:
     query = random.choice(SEARCH_QUERIES)
     url = "https://commons.wikimedia.org/w/api.php"
     params = {
@@ -62,43 +62,47 @@ def fetch_football_image_file() -> str | None:
         "prop": "imageinfo",
         "iiprop": "url|mime|size",
     }
-    headers = {"User-Agent": "FootBallRasmiyUzBot/1.0 (contact: example@example.com)"}
+    headers = {"User-Agent": "FootBallRasmiyUzBot/1.0"}
 
+    resp = requests.get(url, params=params, headers=headers, timeout=20)
+    resp.raise_for_status()
+    pages = resp.json().get("query", {}).get("pages", {})
+
+    candidates = []
+    for page in pages.values():
+        infos = page.get("imageinfo", [])
+        if not infos:
+            continue
+        info = infos[0]
+        img_url = info.get("url", "")
+        mime = info.get("mime", "")
+        size = info.get("size", 0)
+        if mime in ("image/jpeg", "image/png") and 15_000 < size < 5_000_000 and img_url.startswith("http"):
+            candidates.append(img_url)
+
+    random.shuffle(candidates)
+    for img_url in candidates:
+        img_resp = requests.get(img_url, headers=headers, timeout=25)
+        if img_resp.status_code == 200 and len(img_resp.content) > 15_000:
+            ext = ".png" if "png" in img_url.lower() else ".jpg"
+            tmp = tempfile.NamedTemporaryFile(delete=False, suffix=ext)
+            tmp.write(img_resp.content)
+            tmp.close()
+            return tmp.name
+    return None
+
+
+def fetch_football_image_file() -> str | None:
     try:
-        resp = requests.get(url, params=params, headers=headers, timeout=20)
-        resp.raise_for_status()
-        pages = resp.json().get("query", {}).get("pages", {})
-
-        candidates = []
-        for page in pages.values():
-            infos = page.get("imageinfo", [])
-            if not infos:
-                continue
-            info = infos[0]
-            img_url = info.get("url", "")
-            mime = info.get("mime", "")
-            size = info.get("size", 0)
-            if mime in ("image/jpeg", "image/png") and 15_000 < size < 6_000_000 and img_url.startswith("http"):
-                candidates.append(img_url)
-
-        random.shuffle(candidates)
-        for img_url in candidates:
-            img_resp = requests.get(img_url, headers=headers, timeout=25)
-            if img_resp.status_code == 200 and len(img_resp.content) > 15_000:
-                ext = ".png" if "png" in img_url.lower() else ".jpg"
-                tmp = tempfile.NamedTemporaryFile(delete=False, suffix=ext)
-                tmp.write(img_resp.content)
-                tmp.close()
-                return tmp.name
+        return try_wikimedia_image()
     except Exception as e:
         print(f"Rasm olishda xato: {e}")
-
-    return None
+        return None
 
 
 def send_photo_only(text: str, image_path: str | None):
     if not image_path or not os.path.exists(image_path):
-        print(f"[{datetime.now()}] Rasm topilmadi — sendMessage yuborilmaydi, post o'tkazib yuborildi.")
+        print(f"[{datetime.now()}] Rasm topilmadi — post yuborilmadi.")
         return
 
     url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendPhoto"
