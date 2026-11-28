@@ -3,75 +3,79 @@ import random
 import requests
 from datetime import datetime
 from google import genai
+from google.genai import types
 
 BOT_TOKEN = os.getenv("BOT_TOKEN", "")
 CHANNEL_ID = os.getenv("CHANNEL_ID", "@FootBallRasmiy_Uz")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
+IMAGES_DIR = "images"
 
 client = genai.Client(api_key=GEMINI_API_KEY)
 
-POST_MODES = [
-    "gol_tezkor",
-    "transfer_mish",
-    "fakt_statistika",
-    "hazil_mem"
-]
 
-def generate_football_post() -> str:
-    mode = random.choice(POST_MODES)
+def get_random_image() -> str:
+    if not os.path.isdir(IMAGES_DIR):
+        raise FileNotFoundError(f"'{IMAGES_DIR}' papkasi topilmadi. Repozitoriyaga 'images/' papka ochib rasm qo'ying.")
 
-    if mode == "gol_tezkor":
-        style_guide = """
-Usul: Rasmdagi tezkor gol/natija uslubi.
-Masalan:
-"GOL! GOL! GOL!
-'Nottingem' 3:1 'Chelsi'
-Gol: Gibbs-Uayt 73' dubl
-@FootBallRasmiy_Uz"
-Eslatma: Aniq bo'lmagan "bugungi jonli gol"ni o'ylab topma; klassik yoki tarixiy/mashhur o'yin lahzasi yoki futbol mavzusidagi qisqa tezkor xabar tarzida yoz, yolg'on yangilik chiqarma.
-"""
-    elif mode == "transfer_mish":
-        style_guide = """
-Usul: Transfer va klublar atrofidagi qiziqarli gap-so'z / tahlil.
-Qisqa, o'tkir, 2-3 jumla, o'zbek lotin alifbosida. Oxirida @FootBallRasmiy_Uz.
-"""
-    elif mode == "fakt_statistika":
-        style_guide = """
-Usul: APL, Chempionlar ligasi yoki top futbolchilar (Salah, Haaland, Mbappe, Bellingham, Ronaldo, Messi, Van Dijk va b.) haqida qisqa va aniq fakt/statistika.
-2-3 jumla, o'zbek lotin alifbosida. Oxirida @FootBallRasmiy_Uz.
-"""
-    else:
-        style_guide = """
-Usul: Futbol muxlislari uchun yengil hazil yoki kinoyali qisqa post.
-2-3 jumla, o'zbek lotin alifbosida. Oxirida @FootBallRasmiy_Uz.
-"""
+    files = [
+        os.path.join(IMAGES_DIR, f)
+        for f in os.listdir(IMAGES_DIR)
+        if f.lower().endswith((".jpg", ".jpeg", ".png", ".webp"))
+    ]
+    if not files:
+        raise FileNotFoundError(f"'{IMAGES_DIR}' papkasida rasm (.jpg, .png, .webp) topilmadi.")
 
-    prompt = f"""
-Sen "FootBallRasmiyUz" Telegram kanali uchun yozuvchi AI muharrirsan.
-{style_guide}
+    return random.choice(files)
+
+
+def guess_mime_type(path: str) -> str:
+    ext = os.path.splitext(path)[1].lower()
+    if ext == ".png":
+        return "image/png"
+    if ext == ".webp":
+        return "image/webp"
+    return "image/jpeg"
+
+
+def generate_caption_for_image(image_path: str) -> str:
+    with open(image_path, "rb") as f:
+        img_bytes = f.read()
+
+    prompt = """
+Sen "FootBallRasmiyUz" Telegram kanali uchun muharrirsan.
+Rasmdagi futbol mavzusi, o'yinchi yoki holatga mos qisqa, jonli va aniq post yoz.
 
 Qoidalar:
-- Faqat ishonchli va o'ylab chiqarilmagan futbol ma'lumotlaridan foydalan.
-- Ortiqcha kirish so'zlari yozma, faqat kanalga tashlanadigan tayyor matnni chiqar.
-- Har post oxirida "@FootBallRasmiy_Uz" bo'lsin.
+- Faqat o'zbek lotin alifbosida yoz.
+- Rasmda aniq ko'rinmagan yoki tasdiqlanmagan "kecha/bugun falon hisob bo'ldi" deb uydirma yozma.
+- 2-4 qator bo'lsin, ortiqcha kirish so'zlari yozma.
+- Oxirgi qatorda albatta @FootBallRasmiy_Uz bo'lsin.
 """
     response = client.models.generate_content(
         model="gemini-3.8-flash",
-        contents=prompt,
+        contents=[
+            types.Part.from_bytes(data=img_bytes, mime_type=guess_mime_type(image_path)),
+            prompt,
+        ],
     )
-    return response.text.strip()
+    return response.text.strip()[:1024]
 
-def send_to_telegram(text: str):
-    url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
-    payload = {
-        "chat_id": CHANNEL_ID,
-        "text": text,
-        "parse_mode": "HTML"
-    }
-    r = requests.post(url, json=payload, timeout=20)
-    r.raise_for_status()
-    print(f"[{datetime.now()}] Post muvaffaqiyatli yuborildi!")
+
+def send_photo_to_telegram(image_path: str, caption: str):
+    url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendPhoto"
+    with open(image_path, "rb") as img_file:
+        files = {"photo": img_file}
+        data = {
+            "chat_id": CHANNEL_ID,
+            "caption": caption,
+            "parse_mode": "HTML",
+        }
+        r = requests.post(url, data=data, files=files, timeout=30)
+        r.raise_for_status()
+    print(f"[{datetime.now()}] Rasm va post yuborildi: {image_path}")
+
 
 if __name__ == "__main__":
-    post_text = generate_football_post()
-    send_to_telegram(post_text)
+    chosen_image = get_random_image()
+    post_caption = generate_caption_for_image(chosen_image)
+    send_photo_to_telegram(chosen_image, post_caption)
